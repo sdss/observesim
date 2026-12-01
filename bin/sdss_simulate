@@ -12,7 +12,7 @@ import fitsio
 from astropy.utils.exceptions import ErfaWarning
 # import observesim.observe
 from observesim import simulation
-from observesim.output import countFields
+# from observesim.output import countFields
 from observesim.stats import quickSummary
 
 

@@ -6,7 +6,6 @@ import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 import fitsio
 import yaml
-import healpy as hp
 from PyAstronomy.pyasl.asl.astroTimeLegacy import daycnv
 import astropy.coordinates as coord
 import astropy.units as u
@@ -1034,51 +1033,6 @@ def plotTargMetric(base, rs_base, plan, version=None, reqs_file=None):
     plt.savefig(res_base + "-target_summary.png")
     with open(res_base + "-target_summary.txt", "w") as sum_file:
         print(sum_text, file=sum_file)
-
-
-def compute_area_above_threshold(targets, obs_targets, threshold, nside, loc="apo"):
-    '''
-     Computes the sky area above a given completeness threshold
-     Counts sky pixels on a HEALPix gris with NSIDE=nside
-
-     inputs:
-       targets - numpy recarray-like object with columns 'ra', 'dec', 'got'
-                 corresponding to planned targets
-
-       obs_targets - numpy recarray-like object with columns 'ra' and 'dec',
-                     corresponding to actually observed targets
-
-       threshold - floatingpoint number in range [0,1]
-
-       nside - HEALPix parameter controlling pixel size
-
-    '''
-
-    assert threshold >= 0.0 and threshold <= 1.0
-    assert len(targets) >= 1
-    assert (nside >= 1) and (nside < 65536)
-
-    npix = hp.nside2npix(nside)
-    pixarea = hp.nside2pixarea(nside, degrees=True)
-
-    hpx = hp.ang2pix(nside, targets["ra"], targets["dec"], lonlat=True)
-    all_map = np.bincount(hpx, minlength=npix)
-    got_map = np.bincount(hpx, weights=np.where(targets[f"assigned_{loc}"] > 0, 1, 0), minlength=npix)
-
-    obs_hpx = hp.ang2pix(nside, obs_targets["ra"], obs_targets["dec"], lonlat=True)
-    obs_map = np.bincount(obs_hpx, minlength=npix)
-
-    with np.errstate(divide='ignore', invalid='ignore'):
-        frac_map = np.divide(got_map, all_map)
-        map_completed = np.where(frac_map >= threshold, 1, 0)
-
-        obs_frac_map = np.divide(obs_map, all_map)
-        obs_completed = np.where(obs_frac_map >= threshold, 1, 0)
-
-    planned_area_completed = pixarea * np.sum(map_completed)
-    obs_area_completed = pixarea * np.sum(obs_completed)
-
-    return planned_area_completed, obs_area_completed
 
 
 def grab_summary_files(base, rs_base, plan, version=None, loc="apo"):

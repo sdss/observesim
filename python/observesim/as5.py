@@ -10,7 +10,12 @@ import matplotlib.pyplot as plt
 def fieldCounts(v_base, plan, rs_base, loc="apo", idx=0):
     fields = fitsio.read(v_base + f"{plan}-{loc}-fields-{idx}.fits")
 
-    tabulated = {c : [0, 0] for c in np.unique(fields["cadence"])}
+    tabulated = dict()
+    for c in np.unique(fields["cadence"]):
+        if "_v" in c:
+            tabulated[c[:c.index("_v")]] = [0, 0]
+        else:
+            tabulated[c] = [0, 0]
 
     for f in fields:
         cad = f["cadence"]
@@ -20,7 +25,7 @@ def fieldCounts(v_base, plan, rs_base, loc="apo", idx=0):
 
         tabulated[cad][0] += f["nobservations"]
     
-    alloc_file = rs_base + f"/{plan}/fields-{plan}-{loc}.fits"
+    alloc_file = rs_base + f"/{plan}/fields-{plan}-sim-{loc}.fits"
     allocation = fitsio.read(alloc_file)
     
     if "ndesigns" in allocation.dtype.names:
@@ -28,6 +33,8 @@ def fieldCounts(v_base, plan, rs_base, loc="apo", idx=0):
 
     for i, f in enumerate(allocation):
         cad = f["cadence"]
+        if "_v" in cad:
+            cad = cad[:cad.index("_v")] 
 
         if cad is None:
             continue
@@ -317,7 +324,6 @@ def lstSummary(v_base, plan, rs_base, loc="apo", idx=0):
     over_alloc_fin = np.cumsum(over_alloc)[-1]
     overplan_fin = np.cumsum(overplan)[-1]
 
-    output_base = os.environ.get("OBSERVESIM_OUTPUT_BASE")
     time_file = '/'.join(os.path.realpath(__file__).split('/')[0:-1]) + f"/etc/time_avail_{loc}.csv"
     time_array = np.genfromtxt(time_file, names=True, delimiter=",", dtype=None, encoding="UTF-8")
     time_array.dtype
@@ -357,8 +363,8 @@ def lstSummary(v_base, plan, rs_base, loc="apo", idx=0):
     plt.plot(unique_mjds, np.cumsum(weather), c="tab:gray", label=f"weather ({weather_fin})")
     plt.plot(unique_mjds, np.cumsum(bright), c="tab:olive", label=f"bright ({bright_fin})")
     plt.plot(unique_mjds, np.cumsum(dark), c="tab:blue", label=f"dark ({dark_fin})")
-    plt.plot(unique_mjds, np.cumsum(over_alloc), c="tab:green", label=f"encroaching ({over_alloc_fin})")
-    plt.plot(unique_mjds, np.cumsum(overplan), c="tab:pink", label=f"overplan ({overplan_fin})")
+    # plt.plot(unique_mjds, np.cumsum(over_alloc), c="tab:green", label=f"encroaching ({over_alloc_fin})")
+    # plt.plot(unique_mjds, np.cumsum(overplan), c="tab:pink", label=f"overplan ({overplan_fin})")
     plt.plot(unique_mjds, np.cumsum(dark)+np.cumsum(bright), c="tab:purple", label=f"bright+dark ({either_fin})")
     plt.axhline(0, c="k", linewidth=0.5)
     plt.legend(fontsize=10)
@@ -523,7 +529,6 @@ def fieldCompletion(v_base, plan, loc="apo", idx=0):
     plt.close()
 
 
-
 def quickSummary(base, plan, rs_base, version=None, idx=0, hist_mjd=None):
     if version is not None:
         v_base = os.path.join(base, version)
@@ -658,6 +663,53 @@ def quickSummary(base, plan, rs_base, version=None, idx=0, hist_mjd=None):
         print(header + tail, file=webPage)
 
 
+def field_row(field):
+    keys = ["field_id", "program", "nobservations", "nfilled", "racen", "deccen"]
+    row = "<tr>"
+    for k in keys:
+        row += f"<td> {field[k]} </td>"
+    return row + "</tr>"
+
+
+def field_table(fields):
+    table = "<tbody><table><tr>"
+    keys = ["field_id", "program", "Nexp done", "Nexp planned", "racen", "deccen"]
+    for k in keys:
+        table += f"<th> {k} </th>"
+    table += "</tr>"
+    for row in fields:
+        table += field_row(row)
+    
+    return table + "</tbody></table>"
+
+header = """<html><head><meta http-equiv="Content-Type" content="text/html; charset=windows-1252">
+<style>
+    table, th, tr, td {
+        border: 1px solid black;
+        border-collapse: collapse;
+    }
+    .TFtableCol{
+        width:100%; 
+        border-collapse:collapse; 
+    }
+    .TFtableCol td{ 
+        padding:7px; border:#4e95f4 1px solid;
+    }
+    /* improve visual readability for IE8 and below */
+    .TFtableCol tr{
+        background: #b8d1f3;
+    }
+    /*  Define the background color for all the ODD table columns  */
+    .TFtableCol tr td:nth-child(odd){ 
+        background: #b8d1f3;
+    }
+    /*  Define the background color for all the EVEN table columns  */
+    .TFtableCol tr td:nth-child(even){
+        background: #dae5f4;
+    }
+</style>"""
+
+
 def program_completion(base, plan, rs_base, version=None, n=1, loc=None):
     if version is not None:
         v_base = os.path.join(base, version)
@@ -665,12 +717,19 @@ def program_completion(base, plan, rs_base, version=None, n=1, loc=None):
     else:
         v_base = os.path.join(base, plan)
         v_base += "/"
-    sim_data = fitsio.read(v_base + f"{plan}-{loc}-fields-{n}.fits")
+    fields_file = v_base + f"{plan}-{loc}-fields-{n}.fits"
+    if not os.path.isfile(fields_file):
+        print(f"{loc} not simulated for {plan} {version} {n}")
+        return None
+    sim_data = fitsio.read(fields_file)
     obs_data = fitsio.read(v_base + f"{plan}-{loc}-observations-{n}.fits")
 
     table = """
     <table><tbody>
     """
+
+    all_done = 0
+    all_planned = 0
 
     programs = np.unique(sim_data["program"])
     for prog in programs:
@@ -684,10 +743,12 @@ def program_completion(base, plan, rs_base, version=None, n=1, loc=None):
         plt.close()
         i = 0
         plt.figure(figsize=(10, 8))
+        n_done = list()
         for f in prog_data:
             obs_idx = f["observations"][:int(f["nobservations"])]
             mjds = [obs_data[j]["mjd"] for j in obs_idx]
             plt.scatter(mjds, [i for m in mjds], marker="|", alpha=0.3)
+            n_done.append(len(mjds))
             i += 1
         plt.xlabel("MJD")
         plt.ylabel("Field")
@@ -695,6 +756,18 @@ def program_completion(base, plan, rs_base, version=None, n=1, loc=None):
         plt.savefig(f"{v_base}/{plan}-{loc}-{prog}_over_time-{n}.png")
         plt.savefig(f"{v_base}/{plan}-{loc}-{prog}_over_time-{n}.pdf")
         plt.close()
+
+        plt.figure(figsize=(10, 8))
+        plt.scatter(prog_data["nfilled"], n_done, alpha=0.3)
+        plt.xlabel("N exp planned")
+        plt.ylabel("N exp done")
+        plt.title(f"Program {prog} done vs planned")
+        plt.savefig(f"{v_base}/{plan}-{loc}-{prog}_nfilled-{n}.png")
+        plt.savefig(f"{v_base}/{plan}-{loc}-{prog}_nfilled-{n}.pdf")
+        plt.close()
+
+        all_done += np.sum(n_done)
+        all_planned += np.sum(prog_data["nfilled"])
 
         table += """
         <tr><th colspan="2">Program {prog}</th></tr>
@@ -706,13 +779,33 @@ def program_completion(base, plan, rs_base, version=None, n=1, loc=None):
         <a href="{plan}-apo-{prog}_over_time-{n}.pdf"><img src="{plan}-apo-{prog}_over_time-{n}.png" width="600px/"> </a>
         <a href="{plan}-lco-{prog}_over_time-{n}.pdf"><img src="{plan}-lco-{prog}_over_time-{n}.png" width="600px/"> </a>
         </td></tr>
+        <tr><td>
+        <a href="{plan}-apo-{prog}_nfilled-{n}.pdf"><img src="{plan}-apo-{prog}_nfilled-{n}.png" width="600px/"> </a>
+        <a href="{plan}-lco-{prog}_nfilled-{n}.pdf"><img src="{plan}-lco-{prog}_nfilled-{n}.png" width="600px/"> </a>
+        </td></tr>
         """.format(plan=plan, n=n, prog=prog)
     table += "</tbody></table>"
 
-    byprogram_html = "<html><body>" + table + "</body></html>"
+
+    # add LCO table! derp.
+
+    try:
+        sim_data = fitsio.read(v_base + f"{plan}-apo-fields-{n}.fits")
+        fieldtable = field_table(sim_data)
+    except OSError:
+        fieldtable = ""
+    try:
+        sim_data = fitsio.read(v_base + f"{plan}-lco-fields-{n}.fits")
+        fieldtable2 = field_table(sim_data)
+    except OSError:
+        fieldtable2 = ""
+
+    byprogram_html = header + table + fieldtable + fieldtable2 + "</body></html>"
 
     with open(f"{v_base}/by-program-{plan}-{n}.html", "w") as webPage:
         print(byprogram_html, file=webPage)
+    
+    print(f"!! {plan} {loc} {n} done {all_done} planned {all_planned} frac {all_done/all_planned:.3f}")
 
 def multiQuickSummary(base, plan, rs_base, version=None, hist_mjd=None, n=1, loc=None):
     if loc is not None:

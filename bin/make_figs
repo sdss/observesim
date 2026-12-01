@@ -4,7 +4,7 @@ import os, sys
 import subprocess
 import argparse
 
-# from observesim.output import *
+from observesim.output import countFields
 # from observesim.cumulative_plots import *
 # from observesim.stats import quickSummary, multiQuickSummary
 from observesim.as5 import quickSummary, multiQuickSummary

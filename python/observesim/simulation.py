@@ -432,25 +432,6 @@ class Simulation(object):
             print("HOOOWWWOWOWOWOWW")
             print(i, alt, az, self.curr_mjd)
 
-        dark_now = self.scheduler.skybrightness(self.curr_mjd) < 0.35
-
-        # self.curr_mjd = self.curr_mjd + duration + self.bossReadout
-        self.curr_mjd = self.curr_mjd + duration
-        # print(f"{float(duration):0.4f}, {float(self.design_overhead):0.6f}, {float(self.curr_mjd):0.7f}")
-
-        # move telescope for tracking
-        self.moveTelescope(self.curr_mjd, fieldidx)
-
-        remaining_dark_lst = 9999
-        # if mode == "bright" and dark_now:
-        #     lstHist = self.scheduler.fields.lstObserved[fieldidx][:, 0]
-        #     lstPlan = self.scheduler.fields.slots[fieldidx][:, 0]
-        #     diff = lstPlan - lstHist
-        #     # w_plan = np.where(lstPlan)
-        #     # if np.any(diff < 0):
-        #     #     print("Dark LST alloc violation: \n", diff)
-        #     remaining_dark_lst = np.sum(diff)
-
         self.obsHist["lst"].append(self.scheduler.lst(self.curr_mjd)[0])
         self.obsHist["ra"].append(self.field_ra[fieldidx])
         self.obsHist["bright"].append(float(self.scheduler.skybrightness(self.curr_mjd)))
@@ -460,7 +441,14 @@ class Simulation(object):
         self.obsHist["duration"].append(float(duration))
         self.obsHist["mode"].append(mode)
         self.obsHist["cadence"].append(cad)
-        self.obsHist["remaining_dark_lst"].append(remaining_dark_lst)
+        self.obsHist["remaining_dark_lst"].append(9999)
+
+        # self.curr_mjd = self.curr_mjd + duration + self.bossReadout
+        self.curr_mjd = self.curr_mjd + duration
+        # print(f"{float(duration):0.4f}, {float(self.design_overhead):0.6f}, {float(self.curr_mjd):0.7f}")
+
+        # move telescope for tracking
+        self.moveTelescope(self.curr_mjd, fieldidx)
 
         return result
 
@@ -544,23 +532,19 @@ class Simulation(object):
                     self.scheduler.update(field_pk=field_pk, result=res,
                                           finish=True)
 
-    def updatePriorities(self):
+    def updateFields(self):
         for fid, props in self.priority_fields.items():
-            w = np.where(np.logical_and(self.scheduler.fields.field_id == fid,
-                        [c == props["cadence"] for c in self.scheduler.fields.cadence]))
-            if len(w[0]) == 0:
-                return None
-            nexp = len(self.scheduler.fields.observations[w[0][0]])
-            if nexp >= props["nexp"]:
-                self.scheduler.fields.basePriority[w] = 1
-        if not np.any(self.scheduler.fields.basePriority > 1):
-            self.priority_fields = {}
+            w = np.where(self.scheduler.fields.field_id == fid)
+            if "mjd_start" in props and self.scheduler.fields.flag[w] == -1:
+                if self.curr_mjd > props["mjd_start"]:
+                    print(f"enabling field {fid} on {self.curr_mjd}")
+                    self.scheduler.fields.flag[w] = 0
 
     def observeMJD(self, mjd):
         mjd_evening_twilight, mjd_morning_twilight = self.whichTwilight(mjd)
         self.curr_mjd = mjd_evening_twilight
         # int_mjd = int(self.curr_mjd)
-        self.updatePriorities()
+        self.updateFields()
 
         surveyGoal = np.sum(self.scheduler.fields.nfilled)
         surveyDone = np.sum([len(self.scheduler.fields.hist[i]) for i in self.scheduler.fields.pk])
@@ -572,13 +556,14 @@ class Simulation(object):
 
         self.nextchange = mjd_morning_twilight
 
-        this_moon = 0
+        this_moon = False
 
         isclear, self.nextchange_weather, cloudy = self.weather.clear(now=self.curr_mjd,
                                                               until=mjd_morning_twilight)
         # carries on until a change or it hits morning
 
-        pks_tonight = []
+        # pks_tonight = []
+        skipped = 0
 
         while(self.curr_mjd < mjd_morning_twilight and
               self.curr_mjd < self.scheduler.end_mjd()):
@@ -619,10 +604,16 @@ class Simulation(object):
                 self.curr_mjd = self.nextchange
                 continue
 
-            if self.scheduler.skybrightness(self.curr_mjd) > this_moon:
-                this_moon = self.scheduler.skybrightness(self.curr_mjd)
+            # this_moon = self.bright()
 
             field_pk, nexposures, noTime = self.nextField()
+            if field_pk != -1:
+                fieldidx = int(np.where(self.field_pk == field_pk)[0])
+                cad = self.scheduler.fields.cadence[fieldidx]
+                if "bright" in cad and not self.bright():
+                    field_pk = -1
+                    skipped += 1
+
             if field_pk == -1:
                 # if noTime:
                 #     self.curr_mjd = self.curr_mjd + self.nom_duration

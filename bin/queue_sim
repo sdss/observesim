@@ -1,0 +1,56 @@
+#!/usr/bin/env python
+# encoding: utf-8
+
+# Perform an SDSS-V simulation
+
+import os
+import argparse
+
+from slurm import queue
+
+if __name__ == "__main__":
+    # Read arguments
+    usage = "sdss5_simulate"
+    description = "Simulate the SDSS-V schedule"
+    parser = argparse.ArgumentParser(description=description, usage=usage)
+    parser.add_argument("-p", "--plan", dest="plan", type=str,
+                        required=False, help="design plan",
+                        default='plan-0')
+    parser.add_argument("-s", "--schedule", dest="schedule", type=str,
+                        required=False, help="schedule to follow",
+                        default='normal')
+    parser.add_argument("-l", "--loc", dest="loc", type=str,
+                        required=False, help="location of the observatory",
+                        default='both')
+    parser.add_argument("-v", "--version", dest="version", type=str,
+                        required=False, help="sim version, if none assumes plan",
+                        default=None)
+    parser.add_argument("-n", "--num", dest="num", type=int,
+                        required=False, help="number of parallel jobs",
+                        default=4)
+    args = parser.parse_args()
+    plan = args.plan
+    schedule = args.schedule
+    n = args.num
+    loc = args.loc
+    version = args.version
+    if loc == 'both':
+        observatories = ['apo', 'lco']
+    else:
+        observatories = [loc]
+    
+    if version is not None:
+        vstring = f"-v {version}"
+    else:
+        vstring = ""
+
+    for observatory in observatories:
+        Queue = queue()
+        Queue.verbose = True
+        qos = 'freecycle'
+        Queue.create(label=f'rs-aries-{observatory}',nodes=1,ppn=96,cpus=n,shared=True,walltime='4:00:00',
+                    alloc='sdss',partition='granite',qos=qos,mem_per_cpu='8192')
+        for i in range(n):
+            Queue.append(f"sdss_simulate -p {plan} {vstring} -t {observatory} -n {i} -s {schedule}")
+
+        Queue.commit(hard=True, submit=True)
